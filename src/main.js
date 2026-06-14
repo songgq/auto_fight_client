@@ -756,7 +756,7 @@ function defaultSelector(scope = firstObject(['UnitCollection'], 'ENEMY_HERO'), 
 function defaultCompareCondition() {
   const objectCode = firstObject(['Unit', 'Object'], 'SELF');
   const object = objectOptions(['Unit', 'Object']).find((item) => item.code === objectCode);
-  const property = object?.properties?.[0];
+  const property = object?.properties?.find((item) => item.path === 'hpPercent') || object?.properties?.[0];
   const valueType = property?.valueType || 'Number';
   return {
     type: 'COMPARE',
@@ -908,7 +908,8 @@ function conditionText(condition) {
     const object = objectOptions().find((item) => item.code === objectCode);
     const prop = object?.properties?.find((item) => item.path === condition.left?.path);
     const op = optionName('operatorDefinitions', condition.operator, condition.operator);
-    const right = condition.operator === 'TRUE' || condition.operator === 'FALSE' ? '' : ` ${condition.right?.value ?? ''}`;
+    const suffix = condition.right?.valueType === 'Percent' ? '%' : '';
+    const right = condition.operator === 'TRUE' || condition.operator === 'FALSE' ? '' : ` ${condition.right?.value ?? ''}${suffix}`;
     return `${object?.name || objectCode}.${prop?.name || condition.left?.path || ''} ${op}${right}`;
   }
   return condition.type || '条件';
@@ -1683,8 +1684,9 @@ function updateRulesFromDom() {
 
 function addRule() {
   const rules = strategyRules();
-  const rule = defaultRule(rules.length + 1);
-  setStrategyRules([...rules, rule]);
+  const rule = defaultRule(1);
+  const nextRules = [rule, ...rules.map((item) => ({ ...item, priority: Number(item.priority || 0) + 1 }))];
+  setStrategyRules(nextRules);
   state.selectedRuleId = rule.ruleId;
   clearRuleFeedback();
   render();
