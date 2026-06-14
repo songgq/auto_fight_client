@@ -418,6 +418,160 @@ h3 {
   font-size: 11px;
 }
 
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 14px;
+  background: rgba(0, 0, 0, 0.58);
+}
+
+.hero-detail {
+  display: grid;
+  gap: 10px;
+  width: min(100%, 452px);
+  max-height: min(92dvh, 760px);
+  overflow: auto;
+  padding: 12px;
+}
+
+.hero-detail > .page-back {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 1;
+}
+
+.hero-detail-head {
+  display: grid;
+  grid-template-columns: 102px 1fr;
+  gap: 12px;
+  align-items: center;
+  min-height: 116px;
+  padding-left: 38px;
+}
+
+.hero-detail-portrait {
+  display: grid;
+  place-items: center;
+  width: 96px;
+  height: 96px;
+  border: 2px solid rgba(244, 208, 131, 0.72);
+  border-radius: 8px;
+  background:
+    radial-gradient(circle at 50% 28%, rgba(255, 255, 255, 0.22), transparent 28%),
+    linear-gradient(145deg, #44536a, #142033);
+}
+
+.hero-detail-portrait img {
+  width: 86px;
+  height: 86px;
+  object-fit: contain;
+}
+
+.hero-detail h2 {
+  text-align: left;
+}
+
+.hero-detail p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.hero-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.hero-tags span,
+.hero-progress strong,
+.hero-progress span {
+  padding: 4px 7px;
+  border: 1px solid rgba(217, 164, 65, 0.46);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.3);
+  color: #f2d38b;
+  font-size: 11px;
+  font-weight: 900;
+}
+
+.hero-progress {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+}
+
+.hero-progress span {
+  color: #8bd6ff;
+}
+
+.hero-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+}
+
+.hero-stat-grid article {
+  min-height: 58px;
+  padding: 8px 6px;
+  border: 1px solid rgba(123, 99, 61, 0.6);
+  border-radius: 7px;
+  background: rgba(4, 8, 14, 0.48);
+}
+
+.hero-stat-grid span,
+.hero-config-list span {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.hero-stat-grid strong {
+  display: block;
+  margin-top: 5px;
+  color: var(--text);
+  font-size: 18px;
+}
+
+.hero-config-list {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.hero-config-list p {
+  display: grid;
+  grid-template-columns: 68px 1fr;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  margin: 0;
+  padding: 5px 7px;
+  border: 1px solid rgba(123, 99, 61, 0.5);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.hero-config-list strong {
+  overflow: hidden;
+  color: #e9dbc0;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hero-detail-actions {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
 .hint {
   margin-top: 8px;
   color: var(--muted);

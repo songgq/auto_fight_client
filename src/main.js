@@ -50,6 +50,8 @@ const state = {
   playing: false,
   dataLoading: false,
   battleLoading: false,
+  heroConfigs: [],
+  heroDetailId: '',
   message: '',
 };
 
@@ -121,7 +123,7 @@ async function bootstrapGameData() {
   state.dataLoading = true;
   render();
   try {
-    const results = await Promise.allSettled([loadHeroes(), loadDecks(), loadStages()]);
+    const results = await Promise.allSettled([loadHeroes(), loadHeroConfigs(), loadDecks(), loadStages()]);
     const failed = results.find((item) => item.status === 'rejected');
     if (failed) show(failed.reason.message);
     ensureSelections();
@@ -133,6 +135,10 @@ async function bootstrapGameData() {
 
 async function loadHeroes() {
   state.heroes = listOf(await request('/game/hero/list')).map(normalizeHero);
+}
+
+async function loadHeroConfigs() {
+  state.heroConfigs = listOf(await request('/game/hero/config/list'));
 }
 
 async function loadDecks() {
@@ -195,6 +201,25 @@ function roleName(type = '') {
   if (type.includes('AREA')) return '范围';
   if (type.includes('HEAL')) return '辅助';
   return '近战';
+}
+
+function attackTypeName(type = '') {
+  if (type === 'RANGED_SINGLE') return '远程单体';
+  if (type === 'AREA') return '近战范围';
+  if (type === 'SINGLE') return '近战单体';
+  return type || '未知';
+}
+
+function rarityName(rarity = '') {
+  if (rarity === 'COMMON') return '普通';
+  if (rarity === 'RARE') return '稀有';
+  if (rarity === 'EPIC') return '史诗';
+  if (rarity === 'LEGENDARY') return '传说';
+  return rarity || '普通';
+}
+
+function heroConfig(heroId) {
+  return state.heroConfigs.find((item) => item.heroId === heroId) || {};
 }
 
 function hero(id) {
@@ -301,6 +326,7 @@ function gameView() {
     <section class="phone">
       ${topbar()}
       <main class="content">${state.dataLoading ? loadingView() : state.tab === 'cards' ? cardsView() : expeditionView()}</main>
+      ${heroDetailDialog()}
       <p class="toast" id="toast"></p>
       ${settingsDialog()}
       <nav class="tabbar">
@@ -374,9 +400,82 @@ function heroCard(item, inDeck, slot = -1) {
         <button data-upgrade="${item.heroId}">升级</button>
         <button data-remove="${slot}" ${inDeck ? '' : 'hidden'}>卸下</button>
         <button data-strategy="${item.heroId}">策略</button>
+        <button data-hero-detail="${item.heroId}">详情</button>
       </div>
     </article>
   `;
+}
+
+function heroDetailDialog() {
+  if (!state.heroDetailId || state.screen !== 'home') return '';
+  const item = hero(state.heroDetailId);
+  if (!item?.heroId) return '';
+  const config = heroConfig(item.heroId);
+  const deckSlots = deckHeroSlots();
+  const deckIndex = deckSlots.findIndex((slot) => slot.heroId === item.heroId);
+  const inDeck = deckIndex >= 0;
+  const attackInterval = Number(config.attackInterval || item.attackInterval || 0);
+  const damage = Number(item.damage || 0);
+  const dps = attackInterval > 0 ? Math.round(damage / attackInterval) : 0;
+  const range = Number(config.attackRange || item.attackRange || 0);
+  const moveSpeed = Number(config.moveSpeed || item.moveSpeed || 0);
+  const projectileSpeed = Number(config.projectileSpeed || item.projectileSpeed || 0);
+  const areaRadius = Number(config.areaRadius || item.areaRadius || 0);
+  const collisionRadius = Number(config.collisionRadius || item.collisionRadius || 0);
+  return `
+    <div class="modal-backdrop">
+      <section class="frame hero-detail">
+        <button class="page-back" id="closeHeroDetail">←</button>
+        <div class="hero-detail-head">
+          <div class="hero-detail-portrait">${heroIconImg(item.heroId, item.name)}</div>
+          <div>
+            <h2>${item.name}</h2>
+            <p>${config.englishName || item.heroId}</p>
+            <div class="hero-tags">
+              <span>${rarityName(config.rarity || item.rarity)}</span>
+              <span>${item.role || roleName(config.attackType || item.attackType)}</span>
+              <span>${item.cost || config.cost || 0}费</span>
+            </div>
+          </div>
+        </div>
+        <div class="hero-progress">
+          <strong>LV ${item.level || 1}</strong>
+          <span>碎片 ${item.shards}</span>
+        </div>
+        <div class="hero-stat-grid">
+          ${heroStat('生命', item.hp)}
+          ${heroStat('伤害', item.damage)}
+          ${heroStat('DPS', dps)}
+          ${heroStat('射程', range)}
+          ${heroStat('攻速', attackInterval ? `${attackInterval}s` : '')}
+          ${heroStat('移速', moveSpeed)}
+        </div>
+        <div class="hero-config-list">
+          ${heroConfigRow('攻击类型', attackTypeName(config.attackType || item.attackType))}
+          ${heroConfigRow('首次命中', config.firstHit ? `${config.firstHit}s` : '-')}
+          ${heroConfigRow('攻击后摇', config.recovery ? `${config.recovery}s` : '-')}
+          ${heroConfigRow('攻击冷却', config.cooldown ? `${config.cooldown}s` : '-')}
+          ${heroConfigRow('弹体速度', projectileSpeed || '-')}
+          ${heroConfigRow('范围半径', areaRadius || '-')}
+          ${heroConfigRow('碰撞半径', collisionRadius || '-')}
+          ${heroConfigRow('配置版本', config.configVersion || '-')}
+        </div>
+        <div class="hero-detail-actions">
+          ${inDeck ? `<button data-remove="${deckIndex}">卸下</button>` : `<button data-use="${item.heroId}">使用</button>`}
+          <button data-upgrade="${item.heroId}">升级</button>
+          <button data-strategy="${item.heroId}">策略</button>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+function heroStat(label, value) {
+  return `<article><span>${label}</span><strong>${value ?? '-'}</strong></article>`;
+}
+
+function heroConfigRow(label, value) {
+  return `<p><span>${label}</span><strong>${value}</strong></p>`;
 }
 
 function heroIconImg(heroId, alt = '') {
@@ -1332,6 +1431,9 @@ async function onClick(event) {
       await upgradeHero(el.dataset.upgrade);
     } else if (el.dataset.strategy) {
       await openStrategy(el.dataset.strategy);
+    } else if (el.dataset.heroDetail) {
+      state.heroDetailId = el.dataset.heroDetail;
+      render();
     } else if (el.dataset.strategySlot) {
       state.strategySlot = Number(el.dataset.strategySlot);
       localStorage.setItem('auto_fight_strategy_slot', String(state.strategySlot));
@@ -1358,6 +1460,9 @@ async function onClick(event) {
       await testRule();
     } else if (el.id === 'backHome') {
       state.screen = 'home';
+      render();
+    } else if (el.id === 'closeHeroDetail') {
+      state.heroDetailId = '';
       render();
     } else if (el.id === 'closeBattleStrategy') {
       state.battleStrategyHeroId = '';
@@ -1638,6 +1743,7 @@ async function useHero(heroId) {
   const slotNo = [1, 2, 3, 4, 5].find((slot) => !used.has(slot)) || slots.length + 1;
   await request('/game/deck/hero/use', { method: 'POST', body: JSON.stringify({ deckNo: state.deckNo, heroId, slotNo }) });
   await loadDecks();
+  show('已加入卡组');
   render();
 }
 
@@ -1646,6 +1752,7 @@ async function removeHero(slot) {
   if (!item?.heroId) return;
   await request('/game/deck/hero/remove', { method: 'POST', body: JSON.stringify({ deckNo: state.deckNo, heroId: item.heroId, slotNo: item.slotNo }) });
   await loadDecks();
+  show('已卸下英雄');
   render();
 }
 
@@ -1663,10 +1770,12 @@ async function setDefaultDeck() {
 async function upgradeHero(heroId) {
   await request('/game/hero/upgrade', { method: 'POST', body: JSON.stringify({ heroId }) });
   await loadHeroes();
+  show('英雄已升级');
   render();
 }
 
 async function openStrategy(heroId) {
+  state.heroDetailId = '';
   state.strategyHeroId = heroId;
   localStorage.setItem('auto_fight_strategy_hero', heroId);
   await Promise.all([state.strategiesByHero[heroId] ? Promise.resolve() : loadStrategies(heroId), loadStrategyMetadata()]);
