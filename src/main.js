@@ -1701,20 +1701,24 @@ function removeRule(ruleId) {
 }
 
 async function saveStrategy() {
-  const rule = normalizeRuleForSave(activeRule() || defaultRule(1));
-  const data = await request('/game/strategy/rule/save', {
+  const rules = strategyRules().map(normalizeRuleForSave);
+  const strategy = selectedStrategy();
+  const data = await request('/game/strategy/save', {
     method: 'POST',
     body: JSON.stringify({
       heroId: state.strategyHeroId,
-      planId: state.strategySlot,
-      rule,
+      strategyNo: state.strategySlot,
+      name: strategy.name || `策略 ${state.strategySlot}`,
+      rulesJson: JSON.stringify(rules),
     }),
   });
-  setStrategyRules(listOf(data.rules));
-  state.selectedRuleId = rule.ruleId;
+  state.strategiesByHero[state.strategyHeroId] = listOf(data);
+  setStrategyRules(rules);
+  if (!rules.some((item) => item.ruleId === state.selectedRuleId)) {
+    state.selectedRuleId = rules[0]?.ruleId || '';
+  }
   clearRuleFeedback();
-  await loadStrategies(state.strategyHeroId);
-  show('规则已保存');
+  show('策略已保存');
   render();
 }
 
