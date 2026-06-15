@@ -1189,6 +1189,7 @@ function resizeBattleCanvas() {
 
 function bindStatic() {
   root.querySelectorAll('button').forEach((button) => button.addEventListener('click', onClick));
+  root.querySelectorAll('[data-select-node]').forEach((el) => el.addEventListener('click', onClick));
   root.querySelectorAll('input,select').forEach((input) => input.addEventListener('change', onChange));
   bindBattleHeroCards();
 }
@@ -1244,6 +1245,7 @@ async function onClick(event) {
       clearRuleFeedback();
       render();
     } else if (el.dataset.selectNode) {
+      if (event.target !== el && event.target.tagName === 'BUTTON') return;
       state.selectedNodeId = el.dataset.selectNode;
       clearRuleFeedback();
       render();
