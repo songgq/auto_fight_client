@@ -167,10 +167,20 @@ async function loadStrategyMetadata() {
 async function loadStrategyPlanTree(heroId = state.strategyHeroId, planId = state.strategySlot) {
   if (!heroId) return;
   const data = await request(`/game/strategy/hero/${encodeURIComponent(heroId)}/plan/${planId}/tree`);
-  state.strategyPlanTree = data.tree || btDefaultTree();
+  let tree = data.tree || btDefaultTree();
+  ensureNodeIds(tree);
+  state.strategyPlanTree = tree;
   if (!state.selectedNodeId || !btFindNode(state.strategyPlanTree, state.selectedNodeId)) {
     state.selectedNodeId = state.strategyPlanTree?.nodeId || '';
   }
+}
+
+function ensureNodeIds(node) {
+  if (!node) return;
+  if (!node.nodeId) node.nodeId = btUuid();
+  if (node.children) node.children.forEach(ensureNodeIds);
+  if (node.child) ensureNodeIds(node.child);
+  if (node.untilCondition) ensureNodeIds(node.untilCondition);
 }
 
 function btDefaultTree() {
