@@ -1388,15 +1388,6 @@ button.battle-card-mini {
     min-height: 138px;
   }
 
-  .rule {
-    grid-template-columns: 44px 1fr;
-  }
-
-  .arrow,
-  .rule button {
-    display: none;
-  }
-
   .condition-row {
     grid-template-columns: 1fr 32px;
   }
@@ -1411,4 +1402,297 @@ button.battle-card-mini {
   .exec-grid {
     grid-template-columns: 1fr 1fr;
   }
+}
+
+/* ===== Behavior Tree Editor ===== */
+
+.bt-tree-panel {
+  display: grid;
+  gap: 2px;
+  padding: 10px;
+  max-height: 340px;
+  overflow: auto;
+}
+
+.bt-node-row {
+  display: grid;
+  grid-template-columns: 24px 1fr auto auto;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 1px solid rgba(123, 99, 61, 0.35);
+  border-radius: 6px;
+  background: rgba(6, 11, 18, 0.55);
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.bt-node-row:hover {
+  border-color: rgba(217, 164, 65, 0.55);
+  background: rgba(15, 25, 42, 0.72);
+}
+
+.bt-node-row.active {
+  border-color: #8fc9ff;
+  background: linear-gradient(#1f4164, #102036);
+}
+
+.bt-node-icon {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  background: rgba(217, 164, 65, 0.18);
+  color: var(--gold2);
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.bt-node-row.active .bt-node-icon {
+  background: rgba(42, 168, 255, 0.28);
+  color: var(--blue2);
+}
+
+.bt-node-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.bt-node-badge {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.bt-node-actions {
+  display: flex;
+  gap: 3px;
+}
+
+.bt-node-actions button {
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.bt-empty-children {
+  padding: 4px 8px;
+  color: var(--muted);
+  font-size: 11px;
+  font-style: italic;
+}
+
+.bt-until-label {
+  padding: 2px 8px;
+  color: var(--gold2);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.bt-editor {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+}
+
+.bt-node-type-tag {
+  padding: 3px 8px;
+  border: 1px solid rgba(217, 164, 65, 0.55);
+  border-radius: 4px;
+  background: rgba(217, 164, 65, 0.12);
+  color: var(--gold2);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.bt-basic {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.bt-basic label {
+  display: grid;
+  gap: 4px;
+  color: var(--gold2);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.bt-basic .checkline {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  align-items: center;
+  color: var(--text);
+}
+
+.bt-basic .checkline input {
+  width: 18px;
+  min-height: 18px;
+  padding: 0;
+  accent-color: var(--blue2);
+}
+
+.bt-basic label:first-of-type {
+  grid-column: 1 / -1;
+}
+
+.bt-cooldown {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid rgba(107, 87, 56, 0.55);
+  border-radius: 7px;
+  background: rgba(5, 10, 17, 0.35);
+}
+
+.bt-cooldown label {
+  display: grid;
+  gap: 4px;
+  color: var(--gold2);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.bt-cooldown .checkline {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  align-items: center;
+  color: var(--text);
+}
+
+.bt-cooldown .checkline input {
+  width: 18px;
+  min-height: 18px;
+  padding: 0;
+  accent-color: var(--blue2);
+}
+
+.bt-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.bt-hint.muted {
+  color: #6b6048;
+  font-style: italic;
+}
+
+.bt-selector-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 64px;
+  gap: 6px;
+}
+
+.bt-selector-grid label {
+  display: grid;
+  gap: 3px;
+  color: var(--gold2);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.bt-selector-grid select,
+.bt-selector-grid input {
+  min-height: 30px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+.bt-filter-list {
+  display: grid;
+  gap: 4px;
+}
+
+.bt-filter-label {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.bt-filter-row {
+  display: grid;
+  grid-template-columns: 1fr 80px 28px;
+  align-items: center;
+  gap: 4px;
+}
+
+.bt-filter-row select,
+.bt-filter-row input {
+  min-height: 28px;
+  padding: 0 5px;
+  font-size: 11px;
+}
+
+.bt-sm-btn {
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
+  font-size: 11px;
+}
+
+.bt-sm-btn.wide {
+  min-width: 100%;
+  min-height: 28px;
+  margin-top: 2px;
+}
+
+.bt-compare-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.bt-compare-row label {
+  display: grid;
+  gap: 3px;
+  color: var(--gold2);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.bt-compare-row select,
+.bt-compare-row input {
+  min-height: 30px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+.bt-position-grid {
+  display: grid;
+  gap: 6px;
+}
+
+.bt-position-grid label {
+  display: grid;
+  gap: 3px;
+  color: var(--gold2);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.bt-position-grid select,
+.bt-position-grid input {
+  min-height: 30px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+.bt-readonly-row {
+  padding: 4px 8px;
+  border-bottom: 1px solid rgba(107, 87, 56, 0.28);
+  color: #d8cfb7;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.5;
 }

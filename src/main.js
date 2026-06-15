@@ -37,10 +37,10 @@ const state = {
   stages: [],
   strategiesByHero: {},
   strategyMetadata: null,
-  strategyPlanRules: {},
-  selectedRuleId: '',
-  ruleValidationResult: null,
-  ruleTestResult: null,
+  strategyPlanTree: null,
+  selectedNodeId: '',
+  treeValidationResult: null,
+  treeTestResult: null,
   replay: null,
   battleSummary: null,
   battleStrategyHeroId: '',
@@ -164,18 +164,109 @@ async function loadStrategyMetadata() {
   if (!state.strategyMetadata) state.strategyMetadata = await request('/game/strategy/editor/metadata');
 }
 
-function strategyPlanKey(heroId = state.strategyHeroId, planId = state.strategySlot) {
-  return `${heroId}:${planId}`;
+async function loadStrategyPlanTree(heroId = state.strategyHeroId, planId = state.strategySlot) {
+  if (!heroId) return;
+  const data = await request(`/game/strategy/hero/${encodeURIComponent(heroId)}/plan/${planId}/tree`);
+  state.strategyPlanTree = data.tree || btDefaultTree();
+  if (!state.selectedNodeId || !btFindNode(state.strategyPlanTree, state.selectedNodeId)) {
+    state.selectedNodeId = state.strategyPlanTree?.nodeId || '';
+  }
 }
 
-async function loadStrategyPlanRules(heroId = state.strategyHeroId, planId = state.strategySlot) {
-  if (!heroId) return;
-  const data = await request(`/game/strategy/hero/${encodeURIComponent(heroId)}/plan/${planId}/rules`);
-  const rules = listOf(data.rules);
-  state.strategyPlanRules[strategyPlanKey(heroId, planId)] = rules;
-  if (!state.selectedRuleId || !rules.some((rule) => rule.ruleId === state.selectedRuleId)) {
-    state.selectedRuleId = rules[0]?.ruleId || '';
+function btDefaultTree() {
+  return {
+    type: 'SELECTOR', name: '策略根节点', nodeId: btUuid(),
+    children: [{
+      type: 'SEQUENCE', name: '默认攻击最近敌人', nodeId: btUuid(),
+      children: [
+        { type: 'CONDITION', name: '有敌方存活', nodeId: btUuid(), conditionType: 'EXISTS_ENEMY', conditionTarget: btNearestEnemy() },
+        { type: 'ACTION', name: '攻击最近敌人', nodeId: btUuid(), actionType: 'ATTACK', actionTarget: btNearestEnemy() },
+      ],
+    }],
+  };
+}
+
+function btUuid() { return `${Date.now()}_${Math.floor(Math.random() * 10000)}`; }
+
+function btNearestEnemy() {
+  return { scope: 'ENEMY_HERO', filters: [{ type: 'ALIVE' }], ranker: 'NEAREST', limit: 1 };
+}
+
+function btFindNode(root, nodeId) {
+  if (!root || !nodeId) return null;
+  if (root.nodeId === nodeId) return root;
+  for (const child of (root.children || [])) {
+    const found = btFindNode(child, nodeId);
+    if (found) return found;
   }
+  if (root.child) return btFindNode(root.child, nodeId);
+  if (root.untilCondition) return btFindNode(root.untilCondition, nodeId);
+  return null;
+}
+
+function btFindParent(root, nodeId) {
+  if (!root || !nodeId) return null;
+  for (const child of (root.children || [])) {
+    if (child.nodeId === nodeId) return root;
+    const found = btFindParent(child, nodeId);
+    if (found) return found;
+  }
+  if (root.child) {
+    if (root.child.nodeId === nodeId) return root;
+    const found = btFindParent(root.child, nodeId);
+    if (found) return found;
+  }
+  if (root.untilCondition) {
+    if (root.untilCondition.nodeId === nodeId) return root;
+    const found = btFindParent(root.untilCondition, nodeId);
+    if (found) return found;
+  }
+  return null;
+}
+
+function btCloneNode(node) {
+  return JSON.parse(JSON.stringify(node));
+}
+
+function btNodeLabel(node) {
+  const typeLabels = { SELECTOR: '选择', SEQUENCE: '顺序', CONDITION: '条件', ACTION: '动作', UNTIL: '直到', NOT: '取反', ALWAYS_SUCCEED: '总是成功' };
+  return `${typeLabels[node.type] || node.type}: ${node.name || ''}`;
+}
+
+function btConditionLabel(node) {
+  const labels = {
+    EXISTS_ENEMY: '存在敌方', SELF_HP_PERCENT: '自身血量%', ENEMY_HP_PERCENT: '敌方血量%',
+    ENEMY_DISTANCE: '敌方距离', ENEMY_IN_ATTACK_RANGE: '敌在攻击范围', SELF_IN_CENTER: '自身在中心区',
+    SELF_IN_FOUNTAIN: '自身在泉水', CENTER_OPEN: '中心区开放', POISON_STARTED: '毒圈已开始',
+    SELF_IN_POISON: '自身在毒圈', ALLY_BEING_ATTACKED: '友方被攻击', ENEMY_ATTACKING_SELF: '敌攻击自身',
+    ENEMY_ATTACKING_ALLY: '敌攻击友方', TARGET_DEAD: '目标已死亡', TARGET_OUT_OF_RANGE: '目标超出范围',
+    DURATION_REACHED: '持续时间达到',
+  };
+  return labels[node.conditionType] || node.conditionType || '?';
+}
+
+function btActionLabel(node) {
+  const labels = { ATTACK: '攻击', MOVE_TO: '移动到', MOVE_AWAY_FROM: '远离', HOLD_POSITION: '待命' };
+  return labels[node.actionType] || node.actionType || '?';
+}
+
+function btScopeLabel(scope) {
+  return scope === 'ENEMY_HERO' ? '敌方英雄' : scope === 'ALLY_HERO' ? '友方英雄' : scope || '?';
+}
+
+function btFilterLabel(filter) {
+  const labels = { ALIVE: '存活', HP_PERCENT_LTE: '血量≤', HP_PERCENT_GTE: '血量≥', DISTANCE_TO_SELF_LTE: '距离≤', IN_ATTACK_RANGE: '在攻击范围', IN_CENTER: '在中心区', IS_BEING_ATTACKED: '被攻击中', ATTACKING_SELF: '攻击自身', ATTACKING_ALLY: '攻击友方' };
+  return labels[filter.type] || filter.type || '?';
+}
+
+function btRankerLabel(ranker) {
+  const labels = { NEAREST: '最近', FARTHEST: '最远', LOWEST_HP: '最低血量', LOWEST_HP_PERCENT: '最低血量%', HIGHEST_DPS: '最高DPS', HIGHEST_THREAT: '最高威胁' };
+  return labels[ranker] || ranker || '?';
+}
+
+function btPositionLabel(pos) {
+  const labels = { ALLY_FOUNTAIN: '友方泉水', CENTER_ZONE: '中心区', SAFE_ZONE: '安全区', CURRENT_TARGET: '当前目标位置', AWAY_FROM_TARGET: '远离目标方向', CUSTOM: `(${pos.x},${pos.y})` };
+  return labels[pos?.positionType] || pos?.positionType || '?';
 }
 
 function ensureSelections() {
@@ -256,28 +347,20 @@ function selectedStrategy() {
   return fallback;
 }
 
-function strategyRules() {
-  const loaded = state.strategyPlanRules[strategyPlanKey()];
-  if (loaded) return loaded;
-  try {
-    const rules = JSON.parse(selectedStrategy().rulesJson || '[]');
-    return Array.isArray(rules) ? rules : [];
-  } catch {
-    return [];
-  }
+function currentTree() {
+  return state.strategyPlanTree || btDefaultTree();
 }
 
-function setStrategyRules(rules) {
-  state.strategyPlanRules[strategyPlanKey()] = rules;
+function setTree(tree) {
+  state.strategyPlanTree = tree;
 }
 
-function selectedRule() {
-  const rules = strategyRules();
-  return rules.find((rule) => rule.ruleId === state.selectedRuleId) || rules[0] || null;
+function selectedNode() {
+  return btFindNode(currentTree(), state.selectedNodeId);
 }
 
-function selectedRuleIndex() {
-  return strategyRules().findIndex((rule) => rule.ruleId === selectedRule()?.ruleId);
+function selectedParent() {
+  return btFindParent(currentTree(), state.selectedNodeId);
 }
 
 function render() {
@@ -484,8 +567,8 @@ function heroIconImg(heroId, alt = '') {
 
 function strategyView() {
   const item = hero(state.strategyHeroId || state.heroes[0]?.heroId);
-  const rules = strategyRules();
-  const rule = selectedRule();
+  const tree = currentTree();
+  const node = selectedNode();
   return `
     <section class="phone">
       ${topbar()}
@@ -494,20 +577,18 @@ function strategyView() {
           <button class="page-back" id="backHome">←</button>
           ${heroCard(item, true)}
           <div class="strategy-main">
-            <h2>策略编辑</h2>
+            <h2>行为树策略</h2>
             <div class="deck-tabs">${[1, 2, 3, 4, 5].map((no) => `<button class="${state.strategySlot === no ? 'active' : ''}" data-strategy-slot="${no}">${no}</button>`).join('')}</div>
             <div class="strategy-name">${selectedStrategy().name || `策略 ${state.strategySlot}`}</div>
           </div>
         </section>
-        ${state.strategyMetadata ? `
-          <section class="frame rule-list">
-            <div class="rule-list-head"><h3>规则列表</h3><button id="addRule">＋</button></div>
-            ${rules.length ? rules.map((item) => ruleListItem(item)).join('') : '<div class="empty-state small">当前策略暂无规则</div>'}
-          </section>
-          ${rule ? singleRuleEditor(rule) : ''}
-          ${state.ruleValidationResult ? ruleValidationPanel() : ''}
-          ${state.ruleTestResult ? ruleTestPanel() : ''}
-        ` : '<section class="frame empty-state">正在加载规则编辑器元数据...</section>'}
+        <section class="frame bt-tree-panel">
+          <div class="rule-list-head"><h3>行为树</h3><button id="btAddChild">＋ 子节点</button></div>
+          ${btTreeView(tree, 0, '')}
+        </section>
+        ${node ? btNodeEditor(node) : '<section class="frame empty-state small">选择一个节点进行编辑</section>'}
+        ${state.treeValidationResult ? btValidationPanel() : ''}
+        ${state.treeTestResult ? btTestPanel() : ''}
       </main>
       <footer class="actionbar">
         <button id="copyStrategy">复制到</button>
@@ -519,206 +600,191 @@ function strategyView() {
   `;
 }
 
-function ruleListItem(rule) {
-  return `
-    <button class="rule-row ${state.selectedRuleId === rule.ruleId ? 'active' : ''}" data-select-rule="${rule.ruleId}">
-      <span>${rule.enabled === false ? '停用' : '启用'}</span>
-      <strong>${rule.name || rule.ruleId}</strong>
-      <em>${rule.category || '通用'} · P${rule.priority || 0}</em>
-    </button>
-  `;
+function btTreeView(node, depth, path) {
+  if (!node) return '';
+  const isSelected = node.nodeId === state.selectedNodeId;
+  const typeIcon = btTypeIcon(node.type);
+  const isComposite = node.type === 'SELECTOR' || node.type === 'SEQUENCE';
+  const isDecorator = node.type === 'UNTIL' || node.type === 'NOT' || node.type === 'ALWAYS_SUCCEED';
+  const indent = depth * 20;
+  const childNodes = node.children || [];
+  const decoratorChild = node.child;
+  const untilCond = node.untilCondition;
+  let html = '';
+  html += `<div class="bt-node-row ${isSelected ? 'active' : ''}" data-select-node="${node.nodeId}" style="padding-left:${indent + 8}px">
+    <span class="bt-node-icon">${typeIcon}</span>
+    <span class="bt-node-label">${btNodeLabel(node)}</span>
+    <span class="bt-node-badge">${node.enabled === false ? '停用' : ''}</span>
+    <div class="bt-node-actions">
+      ${isComposite ? `<button data-bt-add-child="${node.nodeId}" title="添加子节点">＋</button>` : ''}
+      ${node.type !== 'SELECTOR' ? `<button data-bt-remove="${node.nodeId}" title="删除">×</button>` : ''}
+      ${node.type !== 'SELECTOR' && node.type !== 'SEQUENCE' ? `<button data-bt-duplicate="${node.nodeId}" title="复制">⧉</button>` : ''}
+    </div>
+  </div>`;
+  if (isComposite) {
+    for (const child of childNodes) {
+      html += btTreeView(child, depth + 1, `${path}/${child.nodeId}`);
+    }
+    if (!childNodes.length) {
+      html += `<div class="bt-empty-children" style="padding-left:${indent + 32}px">（无子节点）</div>`;
+    }
+  }
+  if (isDecorator && decoratorChild) {
+    html += btTreeView(decoratorChild, depth + 1, `${path}/${decoratorChild.nodeId}`);
+  }
+  if (node.type === 'UNTIL' && untilCond) {
+    html += `<div class="bt-until-label" style="padding-left:${indent + 32}px">直到条件：</div>`;
+    html += btTreeView(untilCond, depth + 2, `${path}/until`);
+  }
+  return html;
 }
 
-function singleRuleEditor(rule) {
+function btTypeIcon(type) {
+  const icons = { SELECTOR: '?', SEQUENCE: '→', CONDITION: '◆', ACTION: '▶', UNTIL: '⟳', NOT: '¬', ALWAYS_SUCCEED: '✓' };
+  return icons[type] || '?';
+}
+
+function btNodeEditor(node) {
+  if (!node) return '';
+  const isComposite = node.type === 'SELECTOR' || node.type === 'SEQUENCE';
+  const isDecorator = node.type === 'UNTIL' || node.type === 'NOT' || node.type === 'ALWAYS_SUCCEED';
+  const isCondition = node.type === 'CONDITION';
+  const isAction = node.type === 'ACTION';
   return `
-    <section class="frame rule-editor">
+    <section class="frame bt-editor">
       <div class="rule-editor-head">
-        <h2>编辑规则</h2>
-        <button class="danger" data-remove-rule="${rule.ruleId}">删除</button>
+        <h2>编辑节点</h2>
+        <span class="bt-node-type-tag">${btNodeLabel(node)}</span>
       </div>
-      <section class="rule-basic">
-        <label>规则名<input data-rule-field="name" value="${escapeAttr(rule.name || '')}" /></label>
-        <label>类型${selectField('category', rule.category || 'ATTACK', [['ATTACK', '攻击'], ['RETREAT', '撤退'], ['MOVE', '移动'], ['PROTECT', '保护'], ['CONTROL', '控制'], ['GENERAL', '通用']])}</label>
-        <label>优先级<input type="number" data-rule-field="priority" value="${rule.priority || 100}" /></label>
-        <label class="checkline"><input type="checkbox" data-rule-field="enabled" ${rule.enabled === false ? '' : 'checked'} /> 启用</label>
+      <section class="bt-basic">
+        <label>节点名<input data-bt-field="name" value="${escapeAttr(node.name || '')}" /></label>
+        <label>类型<select data-bt-field="type">
+          ${['SELECTOR','SEQUENCE','CONDITION','ACTION','UNTIL','NOT','ALWAYS_SUCCEED'].map((t) => `<option value="${t}" ${node.type === t ? 'selected' : ''}>${btTypeIcon(t)} ${({SELECTOR:'选择','SEQUENCE':'顺序','CONDITION':'条件','ACTION':'动作','UNTIL':'直到','NOT':'取反','ALWAYS_SUCCEED':'总是成功'})[t]}</option>`).join('')}
+        </select></label>
+        <label>备注<input data-bt-field="comment" value="${escapeAttr(node.comment || '')}" placeholder="可选" /></label>
+        <label class="checkline"><input type="checkbox" data-bt-field="enabled" ${node.enabled === false ? '' : 'checked'} /> 启用</label>
       </section>
-      <section class="sentence-preview">
-        ${renderRuleText(rule).split('\n').map((line) => `<p>${line}</p>`).join('')}
-      </section>
-      ${ifEditor(rule)}
-      ${thenEditor(rule)}
-      ${untilEditor(rule)}
-      ${elseEditor(rule)}
-      ${executionEditor(rule)}
+      ${isComposite ? btCompositeEditor(node) : ''}
+      ${isCondition ? btConditionEditor(node) : ''}
+      ${isAction ? btActionEditor(node) : ''}
+      ${isDecorator ? btDecoratorEditor(node) : ''}
+      <div class="bt-cooldown">
+        <label>冷却(ms)<input type="number" data-bt-field="cooldownMs" value="${node.cooldownMs || 0}" /></label>
+        <label class="checkline"><input type="checkbox" data-bt-field="allowInterrupt" ${node.allowInterrupt === false ? '' : 'checked'} /> 允许高优先级打断</label>
+      </div>
       <div class="rule-tools">
-        <button id="validateRule">校验本规则</button>
-        <button id="testRule">测试本规则</button>
-        <button id="duplicateRule">复制规则</button>
+        <button id="btValidate">校验策略</button>
+        <button id="btTest">测试策略</button>
       </div>
     </section>
   `;
 }
 
-function selectField(field, value, options) {
-  return `<select data-rule-field="${field}">${options.map(([key, label]) => `<option value="${key}" ${key === value ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
-}
-
-function ifEditor(rule) {
-  const condition = ensureLogicCondition(rule);
+function btCompositeEditor(node) {
   return `
     <section class="rule-section">
-      <h3>① 如果</h3>
-      <div class="inline-control">满足以下 ${selectField('if.operator', condition.operator || 'AND', [['AND', '全部'], ['OR', '任一']])} 条件</div>
-      <div class="condition-list">
-        ${condition.children.map((child, index) => conditionRow(child, index)).join('')}
-      </div>
-      <button class="wide" id="addCondition">＋ 添加条件</button>
+      <h3>子节点</h3>
+      <p class="bt-hint">${node.type === 'SELECTOR' ? '按优先级依次尝试子节点，直到一个成功' : '依次执行子节点，直到一个失败'}</p>
+      ${(node.children || []).length ? '' : '<p class="bt-hint muted">点击上方 ＋ 添加子节点</p>'}
     </section>
   `;
 }
 
-function conditionRow(condition, index) {
-  const type = condition.type || 'COMPARE';
-  return `
-    <article class="condition-row">
-      <select class="condition-kind" data-condition-field="${index}:type">
-        ${[['COMPARE', '属性比较'], ['EXISTS', '存在对象'], ['NOT_EXISTS', '不存在对象']].map(([key, label]) => `<option value="${key}" ${type === key ? 'selected' : ''}>${label}</option>`).join('')}
-      </select>
-      <div class="condition-fields ${type === 'COMPARE' ? 'compare-fields' : 'selector-fields'}">
-        ${type === 'COMPARE' ? compareConditionEditor(condition, index) : selectorConditionEditor(condition, index)}
-      </div>
-      <button class="condition-remove" data-remove-condition="${index}">×</button>
-    </article>
-  `;
-}
-
-function compareConditionEditor(condition, index) {
-  const left = condition.left || propertyNode('SELF', 'hpPercent');
-  const objectCode = left.object?.code || 'SELF';
-  const path = left.path || 'hpPercent';
-  const object = objectOptions().find((item) => item.code === objectCode) || objectOptions()[0];
-  const properties = object?.properties || [];
-  return `
-    <select data-condition-field="${index}:left.object">${objectOptions(['Unit', 'Object']).map((item) => `<option value="${item.code}" ${objectCode === item.code ? 'selected' : ''}>${item.name}</option>`).join('')}</select>
-    <select data-condition-field="${index}:left.path">${properties.map((item) => `<option value="${item.path}" ${path === item.path ? 'selected' : ''}>${item.name}</option>`).join('')}</select>
-    <select data-condition-field="${index}:operator">${operatorOptions(propertyValueType(object, path)).map((item) => `<option value="${item.code}" ${condition.operator === item.code ? 'selected' : ''}>${item.symbol || item.name}</option>`).join('')}</select>
-    <input data-condition-field="${index}:right.value" value="${escapeAttr(condition.right?.value ?? defaultValueForType(propertyValueType(object, path)))}" />
-  `;
-}
-
-function selectorConditionEditor(condition, index) {
-  const selector = condition.selector || defaultSelector();
-  const filter = selector.filters?.[0] || { type: 'ALIVE' };
-  return `
-    <select data-condition-field="${index}:selector.scope">${objectOptions(['UnitCollection']).map((item) => `<option value="${item.code}" ${selector.scope === item.code ? 'selected' : ''}>${item.name}</option>`).join('')}</select>
-    <select data-condition-field="${index}:selector.filter">${filterOptions().map((item) => `<option value="${item.code}" ${filter.type === item.code ? 'selected' : ''}>${item.name}</option>`).join('')}</select>
-    <input data-condition-field="${index}:selector.filterValue" value="${escapeAttr(filter.value ?? filter.params?.value ?? '')}" placeholder="参数" />
-    <select data-condition-field="${index}:selector.ranker">${rankerOptions().map((item) => `<option value="${item.code}" ${selector.ranker?.type === item.code ? 'selected' : ''}>${item.name}</option>`).join('')}</select>
-  `;
-}
-
-function thenEditor(rule) {
-  const then = rule.then || (rule.then = { actor: objectNode('SELF'), action: defaultActionNode() });
-  const action = then.action || defaultActionNode();
-  const actionDef = actionOptions().find((item) => item.code === action.code) || actionOptions()[0];
+function btConditionEditor(node) {
+  const sel = node.conditionTarget || {};
   return `
     <section class="rule-section">
-      <h3>② 则</h3>
-      <div class="then-grid">
-        <label>执行对象
-          <select data-then-field="actor">${objectOptions(['Unit']).map((item) => `<option value="${item.code}" ${(then.actor?.code || 'SELF') === item.code ? 'selected' : ''}>${item.name}</option>`).join('')}</select>
-        </label>
-        <label>动作
-          <select data-then-field="action.code">${actionOptions().map((item) => `<option value="${item.code}" ${action.code === item.code ? 'selected' : ''}>${item.name}</option>`).join('')}</select>
-        </label>
-      </div>
-      ${actionParamEditor(action, actionDef)}
-    </section>
-  `;
-}
-
-function actionParamEditor(action, actionDef) {
-  if (!actionDef?.params?.length) return '';
-  return `<div class="action-param-list">${actionDef.params.map((param) => {
-    const current = action.params?.[param.name] || defaultParamNode(param);
-    return `<label>${param.label}${paramInput(param, current)}</label>`;
-  }).join('')}</div>`;
-}
-
-function paramInput(param, current) {
-  if (param.requiredTypes.includes('Unit')) {
-    const selector = current.selector || defaultSelector();
-    return `<div class="param-grid">
-      <select data-action-param="${param.name}:scope">${objectOptions(['UnitCollection']).map((item) => `<option value="${item.code}" ${selector.scope === item.code ? 'selected' : ''}>${item.name}</option>`).join('')}</select>
-      <select data-action-param="${param.name}:ranker">${rankerOptions().map((item) => `<option value="${item.code}" ${selector.ranker?.type === item.code ? 'selected' : ''}>${item.name}</option>`).join('')}</select>
-    </div>`;
-  }
-  if (param.requiredTypes.some((type) => ['Point', 'Area', 'DirectionPosition'].includes(type))) {
-    return `<select data-action-param="${param.name}:position">${positionOptions().map((item) => `<option value="${item.code}" ${current.code === item.code ? 'selected' : ''}>${item.name}</option>`).join('')}</select>`;
-  }
-  return `<input data-action-param="${param.name}:value" value="${escapeAttr(current.value ?? 4)}" />`;
-}
-
-function untilEditor(rule) {
-  const type = untilType(rule.until);
-  return `
-    <section class="rule-section">
-      <h3>③ 直到</h3>
-      <select data-rule-field="untilType">
+      <h3>条件配置</h3>
+      <label>条件类型<select data-bt-field="conditionType">
         ${[
-          ['NONE', '默认结束'],
-          ['SELF_HP_GTE_70', '自己生命值 ≥ 70%'],
-          ['TARGET_DEAD', '目标死亡'],
-          ['TARGET_OUT_OF_ATTACK_RANGE', '目标离开攻击范围'],
-          ['SELF_IN_CENTER', '自己进入中央区']
-        ].map(([key, label]) => `<option value="${key}" ${type === key ? 'selected' : ''}>${label}</option>`).join('')}
-      </select>
+          ['EXISTS_ENEMY','存在敌方'],['SELF_HP_PERCENT','自身血量%'],['ENEMY_HP_PERCENT','敌方血量%'],
+          ['ENEMY_DISTANCE','敌方距离'],['ENEMY_IN_ATTACK_RANGE','敌在攻击范围'],['SELF_IN_CENTER','自身在中心区'],
+          ['SELF_IN_FOUNTAIN','自身在泉水'],['CENTER_OPEN','中心区开放'],['POISON_STARTED','毒圈已开始'],
+          ['SELF_IN_POISON','自身在毒圈'],['ALLY_BEING_ATTACKED','友方被攻击'],['ENEMY_ATTACKING_SELF','敌攻击自身'],
+          ['ENEMY_ATTACKING_ALLY','敌攻击友方'],['TARGET_DEAD','目标已死亡'],['TARGET_OUT_OF_RANGE','目标超出范围'],
+          ['DURATION_REACHED','持续时间达到'],
+        ].map(([v, l]) => `<option value="${v}" ${node.conditionType === v ? 'selected' : ''}>${l}</option>`).join('')}
+      </select></label>
+      ${node.conditionType !== 'EXISTS_ENEMY' ? `
+        <div class="bt-compare-row">
+          <label>比较<select data-bt-field="operator">
+            ${[['LT','<'],['LTE','≤'],['GT','>'],['GTE','≥'],['EQ','='],['TRUE','是'],['FALSE','否']].map(([v,l]) => `<option value="${v}" ${node.operator === v ? 'selected' : ''}>${l}</option>`).join('')}
+          </select></label>
+          <label>值<input type="number" data-bt-field="compareValue" value="${node.compareValue ?? 0}" /></label>
+        </div>
+      ` : ''}
+      ${btTargetSelectorEditor('conditionTarget', sel)}
     </section>
   `;
 }
 
-function elseEditor(rule) {
-  const value = rule.else?.type || 'NEXT_RULE';
+function btActionEditor(node) {
+  const sel = node.actionTarget || {};
+  const move = node.moveTarget || {};
   return `
     <section class="rule-section">
-      <h3>④ 否则</h3>
-      <select data-rule-field="else.type">${fallbackOptions().map((item) => `<option value="${item.code}" ${value === item.code ? 'selected' : ''}>${item.name}</option>`).join('')}</select>
+      <h3>动作配置</h3>
+      <label>动作类型<select data-bt-field="actionType">
+        ${[['ATTACK','攻击'],['MOVE_TO','移动到'],['MOVE_AWAY_FROM','远离'],['HOLD_POSITION','待命']].map(([v,l]) => `<option value="${v}" ${node.actionType === v ? 'selected' : ''}>${l}</option>`).join('')}
+      </select></label>
+      ${node.actionType !== 'MOVE_TO' && node.actionType !== 'HOLD_POSITION' ? btTargetSelectorEditor('actionTarget', sel) : ''}
+      ${node.actionType === 'MOVE_TO' ? btPositionEditor('moveTarget', move) : ''}
     </section>
   `;
 }
 
-function executionEditor(rule) {
-  const execution = rule.execution || defaultExecution();
+function btTargetSelectorEditor(prefix, sel) {
   return `
-    <section class="rule-section advanced">
-      <h3>执行控制</h3>
-      <div class="exec-grid">
-        <label>目标锁定(ms)<input type="number" data-exec-field="targetLockMs" value="${execution.targetLockMs ?? 1000}" /></label>
-        <label>重新选择(ms)<input type="number" data-exec-field="reselectIntervalMs" value="${execution.reselectIntervalMs ?? 500}" /></label>
-        <label>冷却(ms)<input type="number" data-exec-field="cooldownMs" value="${execution.cooldownMs ?? 0}" /></label>
-      </div>
-      <div class="check-grid">
-        <label class="checkline"><input type="checkbox" data-exec-field="allowInterruptByHigherPriority" ${execution.allowInterruptByHigherPriority === false ? '' : 'checked'} /> 允许高优先级打断</label>
-        <label class="checkline"><input type="checkbox" data-exec-field="allowCancelWindup" ${execution.allowCancelWindup ? 'checked' : ''} /> 允许取消攻击前摇</label>
-        <label class="checkline"><input type="checkbox" data-exec-field="allowCancelRecovery" ${execution.allowCancelRecovery ? 'checked' : ''} /> 允许取消攻击后摇</label>
-        <label class="checkline"><input type="checkbox" data-exec-field="keepBehindFrontline" ${execution.keepBehindFrontline === false ? '' : 'checked'} /> 后排不越过前排</label>
-      </div>
-    </section>
+    <div class="bt-selector-grid">
+      <label>范围<select data-bt-field="${prefix}.scope">
+        ${[['ENEMY_HERO','敌方英雄'],['ALLY_HERO','友方英雄']].map(([v,l]) => `<option value="${v}" ${sel.scope === v ? 'selected' : ''}>${l}</option>`).join('')}
+      </select></label>
+      <label>排序<select data-bt-field="${prefix}.ranker">
+        ${[['NEAREST','最近'],['FARTHEST','最远'],['LOWEST_HP','最低血量'],['LOWEST_HP_PERCENT','最低血量%'],['HIGHEST_DPS','最高DPS'],['HIGHEST_THREAT','最高威胁']].map(([v,l]) => `<option value="${v}" ${sel.ranker === v ? 'selected' : ''}>${l}</option>`).join('')}
+      </select></label>
+      <label>数量<input type="number" data-bt-field="${prefix}.limit" value="${sel.limit || 1}" min="1" /></label>
+    </div>
+    <div class="bt-filter-list">
+      <label class="bt-filter-label">过滤条件</label>
+      ${(sel.filters || []).map((f, i) => `
+        <div class="bt-filter-row">
+          <select data-bt-field="${prefix}.filter.${i}.type">
+            ${[['ALIVE','存活'],['HP_PERCENT_LTE','血量≤'],['HP_PERCENT_GTE','血量≥'],['DISTANCE_TO_SELF_LTE','距离≤'],['IN_ATTACK_RANGE','在攻击范围'],['IN_CENTER','在中心区'],['IS_BEING_ATTACKED','被攻击中'],['ATTACKING_SELF','攻击自身'],['ATTACKING_ALLY','攻击友方']].map(([v,l]) => `<option value="${v}" ${f.type === v ? 'selected' : ''}>${l}</option>`).join('')}
+          </select>
+          ${f.type !== 'ALIVE' && f.type !== 'IN_ATTACK_RANGE' && f.type !== 'IN_CENTER' && f.type !== 'IS_BEING_ATTACKED' && f.type !== 'ATTACKING_SELF' && f.type !== 'ATTACKING_ALLY' ? `<input data-bt-field="${prefix}.filter.${i}.value" value="${escapeAttr(f.value ?? '')}" placeholder="值" />` : ''}
+          <button data-bt-remove-filter="${prefix}:${i}" class="bt-sm-btn">×</button>
+        </div>
+      `).join('')}
+      <button data-bt-add-filter="${prefix}" class="bt-sm-btn wide">＋ 添加过滤</button>
+    </div>
   `;
 }
 
-function ruleTestPanel() {
-  const result = state.ruleTestResult;
+function btPositionEditor(prefix, pos) {
   return `
-    <section class="frame rule-test">
-      <h3>测试结果：${result.matched ? '可触发' : '未通过'}</h3>
-      ${(result.logs || []).map((line) => `<p>${line}</p>`).join('')}
+    <div class="bt-position-grid">
+      <label>位置类型<select data-bt-field="${prefix}.positionType">
+        ${[['ALLY_FOUNTAIN','友方泉水'],['CENTER_ZONE','中心区'],['SAFE_ZONE','安全区'],['CURRENT_TARGET','当前目标'],['AWAY_FROM_TARGET','远离目标'],['CUSTOM','自定义']].map(([v,l]) => `<option value="${v}" ${pos.positionType === v ? 'selected' : ''}>${l}</option>`).join('')}
+      </select></label>
+      ${pos.positionType === 'CUSTOM' ? `
+        <label>X<input type="number" data-bt-field="${prefix}.x" value="${pos.x ?? 0}" /></label>
+        <label>Y<input type="number" data-bt-field="${prefix}.y" value="${pos.y ?? 0}" /></label>
+      ` : ''}
+    </div>
+  `;
+}
+
+function btDecoratorEditor(node) {
+  return `
+    <section class="rule-section">
+      <h3>装饰器配置</h3>
+      <p class="bt-hint">${node.type === 'UNTIL' ? '重复执行子节点，直到终止条件满足' : node.type === 'NOT' ? '反转子节点的结果（成功→失败，失败→成功）' : '总是返回成功（忽略子节点结果）'}</p>
     </section>
   `;
 }
 
-function ruleValidationPanel() {
-  const result = state.ruleValidationResult;
+function btValidationPanel() {
+  const result = state.treeValidationResult;
   const errors = result.errors || [];
   const warnings = result.warnings || [];
   return `
@@ -726,47 +792,19 @@ function ruleValidationPanel() {
       <h3>校验结果：${result.valid ? '通过' : '需修改'}</h3>
       ${errors.map((item) => `<p>错误：${escapeHtml(item.path || '')} ${escapeHtml(item.message || '')}</p>`).join('')}
       ${warnings.map((item) => `<p>提醒：${escapeHtml(item.path || '')} ${escapeHtml(item.message || '')}</p>`).join('')}
-      ${!errors.length && !warnings.length ? '<p>结构、类型和执行控制都可用。</p>' : ''}
+      ${!errors.length && !warnings.length ? '<p>行为树结构和类型都可用。</p>' : ''}
     </section>
   `;
 }
 
-function metadataList(name) {
-  return state.strategyMetadata?.[name] || [];
-}
-
-function objectOptions(types = []) {
-  const list = metadataList('objectDefinitions');
-  if (!types.length) return list;
-  return list.filter((item) => item.outputTypes?.some((type) => types.includes(type)));
-}
-
-function actionOptions() {
-  return metadataList('actionDefinitions');
-}
-
-function filterOptions() {
-  return metadataList('filterDefinitions');
-}
-
-function rankerOptions() {
-  return metadataList('rankerDefinitions');
-}
-
-function positionOptions() {
-  return metadataList('positionDefinitions');
-}
-
-function fallbackOptions() {
-  return metadataList('fallbackDefinitions');
-}
-
-function operatorOptions(valueType = 'Number') {
-  return metadataList('operatorDefinitions').filter((item) => item.supportedValueTypes?.includes(valueType));
-}
-
-function propertyValueType(object, path) {
-  return (object?.properties || []).find((item) => item.path === path)?.valueType || 'Number';
+function btTestPanel() {
+  const result = state.treeTestResult;
+  return `
+    <section class="frame rule-test">
+      <h3>测试结果：${result.matched ? '可触发' : '未通过'}</h3>
+      ${(result.logs || []).map((line) => `<p>${line}</p>`).join('')}
+    </section>
+  `;
 }
 
 function escapeHtml(value) {
@@ -780,255 +818,6 @@ function escapeHtml(value) {
 
 function escapeAttr(value) {
   return escapeHtml(value);
-}
-
-function optionName(listName, code, fallback = code) {
-  return metadataList(listName).find((item) => item.code === code)?.name || fallback || '';
-}
-
-function objectNode(code = 'SELF') {
-  return { type: 'OBJECT', code };
-}
-
-function propertyNode(objectCode = 'SELF', path = 'hpPercent') {
-  return { type: 'PROPERTY', object: objectNode(objectCode), path };
-}
-
-function valueNode(valueType = 'Number', value = defaultValueForType(valueType)) {
-  return { type: 'VALUE', valueType, value };
-}
-
-function positionNode(code = 'CENTER_ZONE') {
-  const position = positionOptions().find((item) => item.code === code);
-  const params = {};
-  (position?.params || []).forEach((param) => {
-    params[param.name] = valueNode(param.requiredTypes?.[0] || 'Number', defaultValueForType(param.requiredTypes?.[0] || 'Number'));
-  });
-  return { type: 'POSITION', code, params };
-}
-
-function defaultValueForType(type = 'Number') {
-  if (type === 'Boolean') return true;
-  if (type === 'Percent') return 50;
-  if (type === 'Duration') return 1000;
-  if (type === 'Enum') return '';
-  return 4;
-}
-
-function parseValueByType(value, type = 'Number') {
-  if (type === 'Boolean') return value === true || value === 'true' || value === '是';
-  if (['Number', 'Percent', 'Duration'].includes(type)) {
-    const number = Number(value);
-    return Number.isFinite(number) ? number : defaultValueForType(type);
-  }
-  return value;
-}
-
-function firstObject(types, fallback) {
-  return objectOptions(types)[0]?.code || fallback;
-}
-
-function firstOperator(valueType) {
-  return operatorOptions(valueType)[0]?.code || (valueType === 'Boolean' ? 'TRUE' : 'LTE');
-}
-
-function defaultFilter(type = 'ALIVE') {
-  const definition = filterOptions().find((item) => item.code === type);
-  const params = {};
-  (definition?.params || []).forEach((param) => {
-    params[param.name] = defaultValueForType(param.requiredTypes?.[0] || 'Number');
-  });
-  return { type, params };
-}
-
-function defaultSelector(scope = firstObject(['UnitCollection'], 'ENEMY_HERO'), ranker = 'NEAREST') {
-  return {
-    type: 'UNIT',
-    scope,
-    filters: [defaultFilter('ALIVE')],
-    ranker: { type: rankerOptions().some((item) => item.code === ranker) ? ranker : (rankerOptions()[0]?.code || 'NEAREST') },
-    limit: 1,
-    bindAs: 'ACTION_TARGET',
-  };
-}
-
-function defaultCompareCondition() {
-  const objectCode = firstObject(['Unit', 'Object'], 'SELF');
-  const object = objectOptions(['Unit', 'Object']).find((item) => item.code === objectCode);
-  const property = object?.properties?.find((item) => item.path === 'hpPercent') || object?.properties?.[0];
-  const valueType = property?.valueType || 'Number';
-  return {
-    type: 'COMPARE',
-    left: propertyNode(objectCode, property?.path || 'hpPercent'),
-    operator: firstOperator(valueType),
-    right: valueNode(valueType),
-  };
-}
-
-function defaultExistsCondition() {
-  return { type: 'EXISTS', selector: defaultSelector('ENEMY_HERO', 'NEAREST') };
-}
-
-function ensureLogicCondition(rule) {
-  const current = rule.if || rule.ifCondition;
-  if (current?.type === 'LOGIC') {
-    rule.if = current;
-    rule.ifCondition = current;
-    if (!Array.isArray(current.children)) current.children = [];
-    if (!current.children.length) current.children.push(defaultExistsCondition());
-    return current;
-  }
-  const next = { type: 'LOGIC', operator: 'AND', children: [current || defaultExistsCondition()] };
-  rule.if = next;
-  rule.ifCondition = next;
-  return next;
-}
-
-function defaultParamNode(param) {
-  const types = param.requiredTypes || [];
-  if (types.includes('Unit')) return { type: 'SELECTOR', selector: defaultSelector('ENEMY_HERO', 'LOWEST_HP_PERCENT') };
-  if (types.some((type) => ['Point', 'Area', 'DirectionPosition'].includes(type))) return positionNode('CENTER_ZONE');
-  return valueNode(types[0] || 'Number');
-}
-
-function defaultActionNode(code = actionOptions()[0]?.code || 'ATTACK') {
-  const definition = actionOptions().find((item) => item.code === code) || actionOptions()[0];
-  const params = {};
-  (definition?.params || []).forEach((param) => {
-    params[param.name] = defaultParamNode(param);
-  });
-  return { type: 'ACTION', code: definition?.code || code, params };
-}
-
-function defaultExecution() {
-  return {
-    targetLockMs: 1000,
-    reselectIntervalMs: 500,
-    cooldownMs: 0,
-    allowInterruptByHigherPriority: true,
-    allowCancelWindup: false,
-    allowCancelRecovery: true,
-    keepBehindFrontline: true,
-  };
-}
-
-function defaultRule(priority = strategyRules().length + 1) {
-  const action = defaultActionNode('ATTACK');
-  return {
-    ruleId: `rule_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
-    name: `新规则 ${priority}`,
-    category: 'ATTACK',
-    priority,
-    enabled: true,
-    if: { type: 'LOGIC', operator: 'AND', children: [defaultExistsCondition()] },
-    then: { actor: objectNode('SELF'), action },
-    until: { type: 'TARGET_DEAD' },
-    else: { type: 'NEXT_RULE', params: {} },
-    execution: defaultExecution(),
-  };
-}
-
-function untilType(until) {
-  if (!until) return 'NONE';
-  if (until.type === 'TARGET_DEAD') return 'TARGET_DEAD';
-  if (until.type === 'TARGET_OUT_OF_ATTACK_RANGE') return 'TARGET_OUT_OF_ATTACK_RANGE';
-  if (until.type === 'COMPARE' && until.left?.path === 'hpPercent' && until.operator === 'GTE' && Number(until.right?.value) === 70) return 'SELF_HP_GTE_70';
-  if (until.type === 'COMPARE' && until.left?.path === 'inCenter' && until.operator === 'TRUE') return 'SELF_IN_CENTER';
-  return 'NONE';
-}
-
-function untilNodeByType(type) {
-  if (type === 'TARGET_DEAD') return { type: 'TARGET_DEAD' };
-  if (type === 'TARGET_OUT_OF_ATTACK_RANGE') return { type: 'TARGET_OUT_OF_ATTACK_RANGE' };
-  if (type === 'SELF_HP_GTE_70') return { type: 'COMPARE', left: propertyNode('SELF', 'hpPercent'), operator: 'GTE', right: valueNode('Percent', 70) };
-  if (type === 'SELF_IN_CENTER') return { type: 'COMPARE', left: propertyNode('SELF', 'inCenter'), operator: 'TRUE', right: valueNode('Boolean', true) };
-  return null;
-}
-
-function activeRulesCopy() {
-  return strategyRules().map((rule) => ({ ...rule }));
-}
-
-function activeRule() {
-  const rule = selectedRule();
-  if (rule) {
-    rule.if = rule.if || rule.ifCondition;
-    rule.else = rule.else || rule.elseAction;
-    rule.execution = rule.execution || defaultExecution();
-  }
-  return rule;
-}
-
-function replaceRule(rule) {
-  const rules = strategyRules();
-  const index = rules.findIndex((item) => item.ruleId === rule.ruleId);
-  if (index >= 0) rules[index] = rule;
-  else rules.push(rule);
-  setStrategyRules([...rules].sort((a, b) => Number(a.priority || 0) - Number(b.priority || 0)));
-}
-
-function normalizeRuleForSave(rule) {
-  const normalized = JSON.parse(JSON.stringify(rule));
-  normalized.if = normalized.if || normalized.ifCondition;
-  normalized.else = normalized.else || normalized.elseAction || { type: 'NEXT_RULE', params: {} };
-  delete normalized.ifCondition;
-  delete normalized.elseAction;
-  normalized.priority = Number(normalized.priority || 0);
-  normalized.enabled = normalized.enabled !== false;
-  normalized.execution = { ...defaultExecution(), ...(normalized.execution || {}) };
-  return normalized;
-}
-
-function renderRuleText(rule) {
-  const condition = ensureLogicCondition(rule);
-  const ifText = condition.children.map(conditionText).join(condition.operator === 'OR' ? ' 或 ' : ' 且 ');
-  const action = rule.then?.action;
-  const actionText = action ? `${optionName('actionDefinitions', action.code)}${actionParamText(action)}` : '未配置动作';
-  const until = untilType(rule.until);
-  const untilText = {
-    NONE: '按动作默认结束',
-    SELF_HP_GTE_70: '自己生命值恢复到 70%',
-    TARGET_DEAD: '目标死亡',
-    TARGET_OUT_OF_ATTACK_RANGE: '目标离开攻击范围',
-    SELF_IN_CENTER: '自己进入中央区',
-  }[until] || '按动作默认结束';
-  const elseText = optionName('fallbackDefinitions', rule.else?.type || 'NEXT_RULE', '执行下一条策略');
-  return `如果 ${ifText || '条件为空'}\n则 ${actionText}\n直到 ${untilText}；否则 ${elseText}`;
-}
-
-function conditionText(condition) {
-  if (condition.type === 'EXISTS' || condition.type === 'NOT_EXISTS') {
-    const selector = condition.selector || defaultSelector();
-    const prefix = condition.type === 'NOT_EXISTS' ? '不存在' : '存在';
-    return `${prefix}${selectorText(selector)}`;
-  }
-  if (condition.type === 'COMPARE') {
-    const objectCode = condition.left?.object?.code || 'SELF';
-    const object = objectOptions().find((item) => item.code === objectCode);
-    const prop = object?.properties?.find((item) => item.path === condition.left?.path);
-    const op = optionName('operatorDefinitions', condition.operator, condition.operator);
-    const suffix = condition.right?.valueType === 'Percent' ? '%' : '';
-    const right = condition.operator === 'TRUE' || condition.operator === 'FALSE' ? '' : ` ${condition.right?.value ?? ''}${suffix}`;
-    return `${object?.name || objectCode}.${prop?.name || condition.left?.path || ''} ${op}${right}`;
-  }
-  return condition.type || '条件';
-}
-
-function selectorText(selector) {
-  const filter = selector.filters?.[0];
-  const filterText = filter ? `、${optionName('filterDefinitions', filter.type)}` : '';
-  return `${optionName('objectDefinitions', selector.scope, selector.scope)}${filterText}、按${optionName('rankerDefinitions', selector.ranker?.type, selector.ranker?.type)}选择`;
-}
-
-function actionParamText(action) {
-  const params = action.params || {};
-  const values = Object.values(params).map((param) => {
-    if (param.selector) return selectorText(param.selector);
-    if (param.type === 'POSITION') return optionName('positionDefinitions', param.code, param.code);
-    if (param.type === 'VALUE') return param.value;
-    return '';
-  }).filter(Boolean);
-  return values.length ? `：${values.join('，')}` : '';
 }
 
 function expeditionView() {
@@ -1333,16 +1122,30 @@ function bindBattleHeroCards() {
 function battleStrategyDialog() {
   if (!state.battleStrategyHeroId) return '';
   const item = hero(state.battleStrategyHeroId);
-  const rules = state.strategyPlanRules[strategyPlanKey(state.battleStrategyHeroId, 1)] || [];
+  const tree = state.strategyPlanTree;
   return `
     <div class="modal battle-strategy-modal">
       <section class="settings frame battle-strategy-panel">
         <button class="close" id="closeBattleStrategy">×</button>
-        <h2>${item.name} 策略规则</h2>
-        ${rules.length ? rules.map((rule) => `<article><strong>${rule.name || rule.ruleId}</strong><p>${renderRuleText(rule).replace(/\n/g, '<br>')}</p></article>`).join('') : '<p class="empty-state small">暂无策略规则</p>'}
+        <h2>${item.name} 行为树策略</h2>
+        ${tree ? btTreeViewReadonly(tree, 0) : '<p class="empty-state small">暂无策略配置</p>'}
       </section>
     </div>
   `;
+}
+
+function btTreeViewReadonly(node, depth) {
+  if (!node) return '';
+  const indent = depth * 14;
+  const typeIcon = btTypeIcon(node.type);
+  let html = `<div class="bt-readonly-row" style="padding-left:${indent + 8}px"><span class="bt-node-icon">${typeIcon}</span> ${btNodeLabel(node)}</div>`;
+  for (const child of (node.children || [])) html += btTreeViewReadonly(child, depth + 1);
+  if (node.child) html += btTreeViewReadonly(node.child, depth + 1);
+  if (node.untilCondition) {
+    html += `<div class="bt-readonly-row" style="padding-left:${indent + 22}px">直到条件：</div>`;
+    html += btTreeViewReadonly(node.untilCondition, depth + 2);
+  }
+  return html;
 }
 
 function spawnUnits(side) {
@@ -1391,8 +1194,8 @@ function bindStatic() {
 }
 
 function clearRuleFeedback() {
-  state.ruleValidationResult = null;
-  state.ruleTestResult = null;
+  state.treeValidationResult = null;
+  state.treeTestResult = null;
 }
 
 async function onClick(event) {
@@ -1437,27 +1240,29 @@ async function onClick(event) {
     } else if (el.dataset.strategySlot) {
       state.strategySlot = Number(el.dataset.strategySlot);
       localStorage.setItem('auto_fight_strategy_slot', String(state.strategySlot));
-      await loadStrategyPlanRules(state.strategyHeroId, state.strategySlot);
+      await loadStrategyPlanTree(state.strategyHeroId, state.strategySlot);
       clearRuleFeedback();
       render();
-    } else if (el.dataset.selectRule) {
-      state.selectedRuleId = el.dataset.selectRule;
+    } else if (el.dataset.selectNode) {
+      state.selectedNodeId = el.dataset.selectNode;
       clearRuleFeedback();
       render();
-    } else if (el.dataset.removeRule) {
-      removeRule(el.dataset.removeRule);
-    } else if (el.dataset.removeCondition) {
-      removeCondition(Number(el.dataset.removeCondition));
-    } else if (el.id === 'addRule') {
-      addRule();
-    } else if (el.id === 'addCondition') {
-      addCondition();
-    } else if (el.id === 'duplicateRule') {
-      duplicateRule();
-    } else if (el.id === 'validateRule') {
-      await validateRule();
-    } else if (el.id === 'testRule') {
-      await testRule();
+    } else if (el.dataset.btRemove) {
+      btRemoveNode(el.dataset.btRemove);
+    } else if (el.dataset.btAddChild) {
+      btAddChild(el.dataset.btAddChild);
+    } else if (el.dataset.btDuplicate) {
+      btDuplicateNode(el.dataset.btDuplicate);
+    } else if (el.dataset.btAddFilter) {
+      btAddFilter(el.dataset.btAddFilter);
+    } else if (el.dataset.btRemoveFilter) {
+      btRemoveFilter(el.dataset.btRemoveFilter);
+    } else if (el.id === 'btAddChild') {
+      btAddChild(currentTree().nodeId);
+    } else if (el.id === 'btValidate') {
+      await btValidate();
+    } else if (el.id === 'btTest') {
+      await btTest();
     } else if (el.id === 'backHome') {
       state.screen = 'home';
       render();
@@ -1469,7 +1274,7 @@ async function onClick(event) {
       render();
     } else if (el.dataset.battleHero) {
       state.battleStrategyHeroId = el.dataset.battleHero;
-      await Promise.all([loadStrategyMetadata(), loadStrategyPlanRules(el.dataset.battleHero, 1)]);
+      await loadStrategyPlanTree(el.dataset.battleHero, 1);
       render();
     } else if (el.dataset.triggerStats) {
       state.battleTriggerHeroId = el.dataset.triggerStats;
@@ -1519,195 +1324,88 @@ function onChange(event) {
     renderBattleFrame();
   } else if (el.id === 'speedSelect') {
     state.speed = Number(el.value);
-  } else if (el.dataset.ruleField) {
-    updateRuleField(el.dataset.ruleField, el);
-    renderKeepingStrategyScroll();
-  } else if (el.dataset.conditionField) {
-    updateConditionField(el.dataset.conditionField, el);
-    renderKeepingStrategyScroll();
-  } else if (el.dataset.thenField) {
-    updateThenField(el.dataset.thenField, el);
-    renderKeepingStrategyScroll();
-  } else if (el.dataset.actionParam) {
-    updateActionParam(el.dataset.actionParam, el);
-    renderKeepingStrategyScroll();
-  } else if (el.dataset.execField) {
-    updateExecutionField(el.dataset.execField, el);
+  } else if (el.dataset.btField) {
+    updateBtField(el.dataset.btField, el);
     renderKeepingStrategyScroll();
   }
 }
 
-function updateRuleField(field, el) {
-  const rule = activeRule();
-  if (!rule) return;
+function updateBtField(field, el) {
+  const node = selectedNode();
+  if (!node) return;
   const value = el.type === 'checkbox' ? el.checked : el.value;
-  if (field === 'name') rule.name = value;
-  if (field === 'category') rule.category = value;
-  if (field === 'priority') rule.priority = Number(value);
-  if (field === 'enabled') rule.enabled = Boolean(value);
-  if (field === 'if.operator') ensureLogicCondition(rule).operator = value;
-  if (field === 'untilType') rule.until = untilNodeByType(value);
-  if (field === 'else.type') rule.else = { type: value, params: {} };
-  replaceRule(rule);
-  clearRuleFeedback();
-}
-
-function updateConditionField(descriptor, el) {
-  const rule = activeRule();
-  if (!rule) return;
-  const [indexText, field] = descriptor.split(':');
-  const index = Number(indexText);
-  const condition = ensureLogicCondition(rule).children[index];
-  if (!condition) return;
-  const value = el.value;
-  if (field === 'type') {
-    ensureLogicCondition(rule).children[index] = value === 'COMPARE' ? defaultCompareCondition() : { type: value, selector: defaultSelector() };
-  } else if (field === 'left.object') {
-    const object = objectOptions(['Unit', 'Object']).find((item) => item.code === value) || objectOptions(['Unit', 'Object'])[0];
-    const property = object?.properties?.[0];
-    const valueType = property?.valueType || 'Number';
-    condition.left = propertyNode(object?.code || value, property?.path || 'hpPercent');
-    condition.operator = firstOperator(valueType);
-    condition.right = valueNode(valueType);
-  } else if (field === 'left.path') {
-    const object = objectOptions().find((item) => item.code === condition.left?.object?.code);
-    const valueType = propertyValueType(object, value);
-    condition.left = propertyNode(condition.left?.object?.code || 'SELF', value);
-    condition.operator = firstOperator(valueType);
-    condition.right = valueNode(valueType);
-  } else if (field === 'operator') {
-    condition.operator = value;
-  } else if (field === 'right.value') {
-    const object = objectOptions().find((item) => item.code === condition.left?.object?.code);
-    const valueType = propertyValueType(object, condition.left?.path);
-    condition.right = valueNode(valueType, parseValueByType(value, valueType));
-  } else if (field === 'selector.scope') {
-    condition.selector = { ...(condition.selector || defaultSelector()), scope: value };
-  } else if (field === 'selector.filter') {
-    condition.selector = condition.selector || defaultSelector();
-    condition.selector.filters = [defaultFilter(value)];
-  } else if (field === 'selector.filterValue') {
-    condition.selector = condition.selector || defaultSelector();
-    const filter = condition.selector.filters?.[0] || defaultFilter('ALIVE');
-    const definition = filterOptions().find((item) => item.code === filter.type);
-    const type = definition?.params?.[0]?.requiredTypes?.[0] || 'Number';
-    filter.params = { ...(filter.params || {}), value: parseValueByType(value, type) };
-    filter.value = parseValueByType(value, type);
-    condition.selector.filters = [filter];
-  } else if (field === 'selector.ranker') {
-    condition.selector = condition.selector || defaultSelector();
-    condition.selector.ranker = { type: value };
+  const parts = field.split('.');
+  if (parts.length === 1) {
+    if (parts[0] === 'name') node.name = value;
+    else if (parts[0] === 'type') btChangeType(node, value);
+    else if (parts[0] === 'comment') node.comment = value;
+    else if (parts[0] === 'enabled') node.enabled = Boolean(value);
+    else if (parts[0] === 'conditionType') node.conditionType = value;
+    else if (parts[0] === 'operator') node.operator = value;
+    else if (parts[0] === 'compareValue') node.compareValue = Number(value);
+    else if (parts[0] === 'actionType') node.actionType = value;
+    else if (parts[0] === 'cooldownMs') node.cooldownMs = Number(value);
+    else if (parts[0] === 'allowInterrupt') node.allowInterrupt = Boolean(value);
+  } else if (parts.length === 2) {
+    const prefix = parts[0];
+    const prop = parts[1];
+    const target = prefix === 'conditionTarget' ? (node.conditionTarget = node.conditionTarget || {}) :
+                  prefix === 'actionTarget' ? (node.actionTarget = node.actionTarget || {}) :
+                  prefix === 'moveTarget' ? (node.moveTarget = node.moveTarget || {}) : null;
+    if (!target) return;
+    if (prop === 'scope') target.scope = value;
+    else if (prop === 'ranker') target.ranker = value;
+    else if (prop === 'limit') target.limit = Number(value);
+    else if (prop === 'positionType') target.positionType = value;
+    else if (prop === 'x') target.x = Number(value);
+    else if (prop === 'y') target.y = Number(value);
+  } else if (parts.length === 4 && parts[1] === 'filter') {
+    // e.g. conditionTarget.filter.0.type
+    const prefix = parts[0];
+    const idx = Number(parts[2]);
+    const prop = parts[3];
+    const target = prefix === 'conditionTarget' ? (node.conditionTarget = node.conditionTarget || {}) :
+                  (node.actionTarget = node.actionTarget || {});
+    if (!target.filters) target.filters = [];
+    if (!target.filters[idx]) target.filters[idx] = { type: 'ALIVE' };
+    if (prop === 'type') target.filters[idx].type = value;
+    else if (prop === 'value') target.filters[idx].value = value;
   }
-  replaceRule(rule);
+  setTree(btCloneNode(currentTree()));
   clearRuleFeedback();
 }
 
-function updateThenField(field, el) {
-  const rule = activeRule();
-  if (!rule) return;
-  rule.then = rule.then || { actor: objectNode('SELF'), action: defaultActionNode() };
-  if (field === 'actor') rule.then.actor = objectNode(el.value);
-  if (field === 'action.code') rule.then.action = defaultActionNode(el.value);
-  replaceRule(rule);
-  clearRuleFeedback();
-}
-
-function updateActionParam(descriptor, el) {
-  const rule = activeRule();
-  if (!rule?.then?.action) return;
-  const [paramName, field] = descriptor.split(':');
-  const actionDef = actionOptions().find((item) => item.code === rule.then.action.code);
-  const paramDef = actionDef?.params?.find((item) => item.name === paramName);
-  rule.then.action.params = rule.then.action.params || {};
-  const current = rule.then.action.params[paramName] || defaultParamNode(paramDef || { requiredTypes: ['Number'] });
-  if (field === 'scope') {
-    current.type = 'SELECTOR';
-    current.selector = { ...(current.selector || defaultSelector()), scope: el.value };
-  } else if (field === 'ranker') {
-    current.type = 'SELECTOR';
-    current.selector = current.selector || defaultSelector();
-    current.selector.ranker = { type: el.value };
-  } else if (field === 'position') {
-    rule.then.action.params[paramName] = positionNode(el.value);
-    replaceRule(rule);
-    clearRuleFeedback();
-    return;
-  } else if (field === 'value') {
-    const type = paramDef?.requiredTypes?.[0] || 'Number';
-    rule.then.action.params[paramName] = valueNode(type, parseValueByType(el.value, type));
-    replaceRule(rule);
-    clearRuleFeedback();
-    return;
+function btChangeType(node, newType) {
+  node.type = newType;
+  if (newType === 'SELECTOR' || newType === 'SEQUENCE') {
+    if (!node.children) node.children = [];
+    delete node.child;
+    delete node.untilCondition;
+    delete node.conditionType;
+    delete node.actionType;
+  } else if (newType === 'UNTIL') {
+    delete node.children;
+    if (!node.child) node.child = { type: 'ACTION', name: '子动作', nodeId: btUuid(), actionType: 'ATTACK', actionTarget: btNearestEnemy() };
+    if (!node.untilCondition) node.untilCondition = { type: 'CONDITION', name: '目标死亡', nodeId: btUuid(), conditionType: 'TARGET_DEAD' };
+  } else if (newType === 'NOT' || newType === 'ALWAYS_SUCCEED') {
+    delete node.children;
+    delete node.untilCondition;
+    if (!node.child) node.child = { type: 'CONDITION', name: '子节点', nodeId: btUuid(), conditionType: 'EXISTS_ENEMY', conditionTarget: btNearestEnemy() };
+  } else if (newType === 'CONDITION') {
+    delete node.children;
+    delete node.child;
+    delete node.untilCondition;
+    delete node.actionType;
+    node.conditionType = node.conditionType || 'EXISTS_ENEMY';
+    if (!node.conditionTarget) node.conditionTarget = btNearestEnemy();
+  } else if (newType === 'ACTION') {
+    delete node.children;
+    delete node.child;
+    delete node.untilCondition;
+    delete node.conditionType;
+    node.actionType = node.actionType || 'ATTACK';
+    if (!node.actionTarget) node.actionTarget = btNearestEnemy();
   }
-  rule.then.action.params[paramName] = current;
-  replaceRule(rule);
-  clearRuleFeedback();
-}
-
-function updateExecutionField(field, el) {
-  const rule = activeRule();
-  if (!rule) return;
-  rule.execution = { ...defaultExecution(), ...(rule.execution || {}) };
-  rule.execution[field] = el.type === 'checkbox' ? el.checked : Number(el.value);
-  replaceRule(rule);
-  clearRuleFeedback();
-}
-
-function addCondition() {
-  const rule = activeRule();
-  if (!rule) return;
-  ensureLogicCondition(rule).children.push(defaultExistsCondition());
-  replaceRule(rule);
-  clearRuleFeedback();
-  render();
-}
-
-function removeCondition(index) {
-  const rule = activeRule();
-  if (!rule) return;
-  const logic = ensureLogicCondition(rule);
-  logic.children = logic.children.filter((_, itemIndex) => itemIndex !== index);
-  if (!logic.children.length) logic.children.push(defaultExistsCondition());
-  replaceRule(rule);
-  clearRuleFeedback();
-  render();
-}
-
-function duplicateRule() {
-  const rule = activeRule();
-  if (!rule) return;
-  const copy = normalizeRuleForSave(rule);
-  copy.ruleId = `rule_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
-  copy.name = `${copy.name || '规则'} 副本`;
-  copy.priority = strategyRules().length + 1;
-  setStrategyRules([...strategyRules(), copy]);
-  state.selectedRuleId = copy.ruleId;
-  clearRuleFeedback();
-  render();
-}
-
-async function validateRule() {
-  const rule = normalizeRuleForSave(activeRule() || defaultRule(1));
-  state.ruleValidationResult = await request('/game/strategy/rule/validate', {
-    method: 'POST',
-    body: JSON.stringify({ rule }),
-  });
-  state.ruleTestResult = null;
-  render();
-}
-
-async function testRule() {
-  const rule = normalizeRuleForSave(activeRule() || defaultRule(1));
-  state.ruleTestResult = await request('/game/strategy/rule/test', {
-    method: 'POST',
-    body: JSON.stringify({
-      heroId: state.strategyHeroId,
-      rule,
-      testScene: { sceneType: 'STANDARD', enemyCount: 3, allyCount: 3 },
-    }),
-  });
-  state.ruleValidationResult = state.ruleTestResult.validation || null;
-  render();
 }
 
 async function submitAuth() {
@@ -1779,55 +1477,124 @@ async function openStrategy(heroId) {
   state.strategyHeroId = heroId;
   localStorage.setItem('auto_fight_strategy_hero', heroId);
   await Promise.all([state.strategiesByHero[heroId] ? Promise.resolve() : loadStrategies(heroId), loadStrategyMetadata()]);
-  await loadStrategyPlanRules(heroId, state.strategySlot);
+  await loadStrategyPlanTree(heroId, state.strategySlot);
   clearRuleFeedback();
   state.screen = 'strategy';
   render();
 }
 
-function updateRulesFromDom() {
-  const rules = strategyRules().map(normalizeRuleForSave);
-  selectedStrategy().rulesJson = JSON.stringify(rules);
-  setStrategyRules(rules);
-}
-
-function addRule() {
-  const rules = strategyRules();
-  const rule = defaultRule(1);
-  const nextRules = [rule, ...rules.map((item) => ({ ...item, priority: Number(item.priority || 0) + 1 }))];
-  setStrategyRules(nextRules);
-  state.selectedRuleId = rule.ruleId;
+function btAddChild(parentId) {
+  const tree = btCloneNode(currentTree());
+  const parent = btFindNode(tree, parentId);
+  if (!parent || !(parent.type === 'SELECTOR' || parent.type === 'SEQUENCE')) return;
+  if (!parent.children) parent.children = [];
+  const child = { type: 'SEQUENCE', name: '新分支', nodeId: btUuid(), children: [
+    { type: 'CONDITION', name: '有条件', nodeId: btUuid(), conditionType: 'EXISTS_ENEMY', conditionTarget: btNearestEnemy() },
+    { type: 'ACTION', name: '攻击', nodeId: btUuid(), actionType: 'ATTACK', actionTarget: btNearestEnemy() },
+  ]};
+  parent.children.push(child);
+  setTree(tree);
+  state.selectedNodeId = child.nodeId;
   clearRuleFeedback();
   render();
 }
 
-function removeRule(ruleId) {
-  const rules = strategyRules()
-    .filter((rule) => rule.ruleId !== ruleId)
-    .map((rule, index) => ({ ...rule, priority: index + 1 }));
-  setStrategyRules(rules);
-  state.selectedRuleId = rules[0]?.ruleId || '';
+function btRemoveNode(nodeId) {
+  const tree = btCloneNode(currentTree());
+  const parent = btFindParent(tree, nodeId);
+  if (!parent) return;
+  if (parent.children) {
+    parent.children = parent.children.filter((c) => c.nodeId !== nodeId);
+  }
+  if (parent.child && parent.child.nodeId === nodeId) {
+    delete parent.child;
+  }
+  if (parent.untilCondition && parent.untilCondition.nodeId === nodeId) {
+    delete parent.untilCondition;
+  }
+  setTree(tree);
+  if (state.selectedNodeId === nodeId) state.selectedNodeId = tree.nodeId;
   clearRuleFeedback();
+  render();
+}
+
+function btDuplicateNode(nodeId) {
+  const tree = btCloneNode(currentTree());
+  const parent = btFindParent(tree, nodeId);
+  if (!parent) return;
+  const node = btFindNode(tree, nodeId);
+  if (!node) return;
+  const copy = btCloneNode(node);
+  copy.nodeId = btUuid();
+  copy.name = `${copy.name || ''} 副本`;
+  if (parent.children) {
+    const idx = parent.children.findIndex((c) => c.nodeId === nodeId);
+    parent.children.splice(idx + 1, 0, copy);
+  }
+  setTree(tree);
+  state.selectedNodeId = copy.nodeId;
+  clearRuleFeedback();
+  render();
+}
+
+function btAddFilter(prefix) {
+  const node = selectedNode();
+  if (!node) return;
+  const target = prefix === 'conditionTarget' ? (node.conditionTarget = node.conditionTarget || {}) :
+                (node.actionTarget = node.actionTarget || {});
+  if (!target.filters) target.filters = [];
+  target.filters.push({ type: 'ALIVE' });
+  setTree(btCloneNode(currentTree()));
+  clearRuleFeedback();
+  render();
+}
+
+function btRemoveFilter(descriptor) {
+  const node = selectedNode();
+  if (!node) return;
+  const [prefix, idxStr] = descriptor.split(':');
+  const idx = Number(idxStr);
+  const target = prefix === 'conditionTarget' ? node.conditionTarget : node.actionTarget;
+  if (target?.filters) target.filters = target.filters.filter((_, i) => i !== idx);
+  setTree(btCloneNode(currentTree()));
+  clearRuleFeedback();
+  render();
+}
+
+async function btValidate() {
+  state.treeValidationResult = await request('/game/strategy/tree/validate', {
+    method: 'POST',
+    body: JSON.stringify({ tree: currentTree() }),
+  });
+  state.treeTestResult = null;
+  render();
+}
+
+async function btTest() {
+  state.treeTestResult = await request('/game/strategy/tree/test', {
+    method: 'POST',
+    body: JSON.stringify({
+      heroId: state.strategyHeroId,
+      tree: currentTree(),
+      testScene: { sceneType: 'STANDARD', enemyCount: 3, allyCount: 3 },
+    }),
+  });
+  state.treeValidationResult = state.treeTestResult?.validation || null;
   render();
 }
 
 async function saveStrategy() {
-  const rules = strategyRules().map(normalizeRuleForSave);
-  const strategy = selectedStrategy();
-  const data = await request('/game/strategy/save', {
+  const tree = currentTree();
+  const data = await request('/game/strategy/tree/save', {
     method: 'POST',
     body: JSON.stringify({
       heroId: state.strategyHeroId,
-      strategyNo: state.strategySlot,
-      name: strategy.name || `策略 ${state.strategySlot}`,
-      rulesJson: JSON.stringify(rules),
+      planId: state.strategySlot,
+      tree,
     }),
   });
-  state.strategiesByHero[state.strategyHeroId] = listOf(data);
-  setStrategyRules(rules);
-  if (!rules.some((item) => item.ruleId === state.selectedRuleId)) {
-    state.selectedRuleId = rules[0]?.ruleId || '';
-  }
+  state.strategyPlanTree = data.tree || tree;
+  state.strategiesByHero[state.strategyHeroId] = listOf(await request(`/game/strategy/list?heroId=${encodeURIComponent(state.strategyHeroId)}`));
   clearRuleFeedback();
   show('策略已保存');
   render();
@@ -1835,13 +1602,12 @@ async function saveStrategy() {
 
 async function copyStrategy() {
   const targetStrategyNo = state.strategySlot === 5 ? 1 : state.strategySlot + 1;
-  updateRulesFromDom();
   await request('/game/strategy/copy', {
     method: 'POST',
     body: JSON.stringify({ heroId: state.strategyHeroId, sourceStrategyNo: state.strategySlot, targetStrategyNo }),
   });
   await loadStrategies(state.strategyHeroId);
-  await loadStrategyPlanRules(state.strategyHeroId, targetStrategyNo);
+  await loadStrategyPlanTree(state.strategyHeroId, targetStrategyNo);
   show(`已复制到策略 ${targetStrategyNo}`);
   render();
 }
@@ -1849,7 +1615,7 @@ async function copyStrategy() {
 async function resetStrategy() {
   await request('/game/strategy/reset', { method: 'POST', body: JSON.stringify({ heroId: state.strategyHeroId, strategyNo: state.strategySlot }) });
   await loadStrategies(state.strategyHeroId);
-  await loadStrategyPlanRules(state.strategyHeroId, state.strategySlot);
+  await loadStrategyPlanTree(state.strategyHeroId, state.strategySlot);
   clearRuleFeedback();
   show('策略已重置');
   render();
