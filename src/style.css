@@ -1404,6 +1404,36 @@ button.battle-card-mini {
   }
 }
 
+/* ===== AI Strategy Generate Panel ===== */
+
+.ai-generate-panel {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+}
+
+.ai-generate-panel textarea {
+  width: 100%;
+  min-height: 60px;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--text);
+  padding: 8px;
+  font-size: 13px;
+  resize: vertical;
+  font-family: inherit;
+  box-sizing: border-box;
+}
+
+.ai-generate-panel textarea::placeholder {
+  color: var(--muted);
+}
+
+.ai-generate-panel button {
+  justify-self: end;
+}
+
 /* ===== Behavior Tree Editor ===== */
 
 .bt-tree-panel {

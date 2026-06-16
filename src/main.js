@@ -41,6 +41,8 @@ const state = {
   selectedNodeId: '',
   treeValidationResult: null,
   treeTestResult: null,
+  strategyDescription: '',
+  aiGenerating: false,
   replay: null,
   battleSummary: null,
   battleStrategyHeroId: '',
@@ -170,6 +172,7 @@ async function loadStrategyPlanTree(heroId = state.strategyHeroId, planId = stat
   let tree = data.tree || btDefaultTree();
   ensureNodeIds(tree);
   state.strategyPlanTree = tree;
+  state.strategyDescription = data.description || '';
   if (!state.selectedNodeId || !btFindNode(state.strategyPlanTree, state.selectedNodeId)) {
     state.selectedNodeId = state.strategyPlanTree?.nodeId || '';
   }
@@ -209,8 +212,14 @@ function btFindNode(root, nodeId) {
     const found = btFindNode(child, nodeId);
     if (found) return found;
   }
-  if (root.child) return btFindNode(root.child, nodeId);
-  if (root.untilCondition) return btFindNode(root.untilCondition, nodeId);
+  if (root.child) {
+    const found = btFindNode(root.child, nodeId);
+    if (found) return found;
+  }
+  if (root.untilCondition) {
+    const found = btFindNode(root.untilCondition, nodeId);
+    if (found) return found;
+  }
   return null;
 }
 
@@ -587,13 +596,17 @@ function strategyView() {
           <button class="page-back" id="backHome">←</button>
           ${heroCard(item, true)}
           <div class="strategy-main">
-            <h2>行为树策略</h2>
+            <h2>AI策略编辑器</h2>
             <div class="deck-tabs">${[1, 2, 3, 4, 5].map((no) => `<button class="${state.strategySlot === no ? 'active' : ''}" data-strategy-slot="${no}">${no}</button>`).join('')}</div>
             <div class="strategy-name">${selectedStrategy().name || `策略 ${state.strategySlot}`}</div>
           </div>
         </section>
+        <section class="frame ai-generate-panel">
+          <textarea id="strategyDescription" placeholder="用自然语言描述你想要的策略，例如：优先攻击血量最低的敌人，当自身血量低于30%时撤退到泉水回血" rows="3">${escapeHtml(state.strategyDescription || '')}</textarea>
+          <button id="aiGenerateBtn" class="primary" ${state.aiGenerating ? 'disabled' : ''}>${state.aiGenerating ? 'AI生成中...' : '自动生成策略'}</button>
+        </section>
         <section class="frame bt-tree-panel">
-          <div class="rule-list-head"><h3>行为树</h3><button id="btAddChild">＋ 子节点</button></div>
+          <div class="rule-list-head"><h3>手动编辑策略</h3><button id="btAddChild">＋ 子节点</button></div>
           ${btTreeView(tree, 0, '')}
         </section>
         ${node ? btNodeEditor(node) : '<section class="frame empty-state small">选择一个节点进行编辑</section>'}
@@ -1294,6 +1307,8 @@ async function onClick(event) {
     } else if (el.id === 'closeBattleTrigger') {
       state.battleTriggerHeroId = '';
       render();
+    } else if (el.id === 'aiGenerateBtn') {
+      await aiGenerateStrategy();
     } else if (el.id === 'copyStrategy') {
       await copyStrategy();
     } else if (el.id === 'saveStrategy') {
@@ -1606,10 +1621,42 @@ async function saveStrategy() {
     }),
   });
   state.strategyPlanTree = data.tree || tree;
+  if (data.description) state.strategyDescription = data.description;
   state.strategiesByHero[state.strategyHeroId] = listOf(await request(`/game/strategy/list?heroId=${encodeURIComponent(state.strategyHeroId)}`));
   clearRuleFeedback();
   show('策略已保存');
   render();
+}
+
+async function aiGenerateStrategy() {
+  const desc = document.querySelector('#strategyDescription')?.value?.trim();
+  if (!desc) {
+    show('请先输入策略描述');
+    return;
+  }
+  state.aiGenerating = true;
+  render();
+  try {
+    const data = await request('/game/strategy/tree/generate', {
+      method: 'POST',
+      body: JSON.stringify({
+        heroId: state.strategyHeroId,
+        planId: state.strategySlot,
+        description: desc,
+      }),
+    });
+    state.strategyPlanTree = data.tree;
+    state.strategyDescription = data.description || desc;
+    state.selectedNodeId = state.strategyPlanTree?.nodeId || '';
+    state.strategiesByHero[state.strategyHeroId] = listOf(await request(`/game/strategy/list?heroId=${encodeURIComponent(state.strategyHeroId)}`));
+    clearRuleFeedback();
+    show('AI策略已生成');
+  } catch (e) {
+    show(e.message || 'AI生成失败');
+  } finally {
+    state.aiGenerating = false;
+    render();
+  }
 }
 
 async function copyStrategy() {
